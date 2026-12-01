@@ -515,3 +515,9 @@ select.input { -webkit-appearance: none; appearance: none; }
   60% { transform: rotate(-6deg); }
   80% { transform: rotate(4deg); }
 }
+
+/* Aviso de modo sin internet y cambios por subir */
+.sync-estado { display: block; width: calc(100% - 32px); margin: 0 16px 8px; padding: 10px 12px; border-radius: 12px; border: 1px solid #F5B82E; background: rgba(245, 184, 46, .12); color: #F5B82E; font: inherit; font-size: 13px; text-align: center; }
+.sync-estado.error { border-color: #f87171; color: #f87171; background: rgba(248, 113, 113, .12); }
+.sync-estado.hidden { display: none; }
+.mov[data-edit] { cursor: pointer; }

@@ -2,6 +2,7 @@
  * app.js — Lógica de interfaz. Habla solo con api.js.
  */
 import { api, getConfig, saveConfig, clearConfig, isConfigured, FIXED_URL } from './api.js';
+import * as local from './offline.js';
 
 // ---------- Utilidades ----------
 
@@ -532,13 +533,16 @@ function renderInicio() {
     : `<div class="empty">No hay movimientos ${TXT[p].en}.<br>Toca el botón + para agregar uno.</div>`;
 }
 
+const porSubir = (m) => (local.pendientes().some((o) => !o.error && (o.id === m.id || o.data.id === m.id))
+  ? '<span title="Por subir" aria-label="Por subir">⏳ </span>' : '');
+
 function movHTML(m) {
   if (m.tipo === 'Traspaso') {
     const o = cuentaPorId(m.cuenta), d = cuentaPorId(m.cuentaDestino);
-    return `<div class="mov">
+    return `<div class="mov" data-edit="${escapeHtml(m.id)}">
       <div class="mov-ico" aria-hidden="true">↔️</div>
       <div class="mov-txt">
-        <span class="t">Traspaso${ambitoDe(m) === 'INMOV' ? '<span class="tag inmov">INMOV</span>' : ''}</span>
+        <span class="t">${porSubir(m)}Traspaso${ambitoDe(m) === 'INMOV' ? '<span class="tag inmov">INMOV</span>' : ''}</span>
         <span class="s">${escapeHtml(fechaCorta(m.fecha))} · ${escapeHtml(o ? o.nombre : m.cuenta)} → ${escapeHtml(d ? d.nombre : m.cuentaDestino)}</span>
       </div>
       <span class="mov-amt neutral">${money(m.monto)}</span>
@@ -546,10 +550,10 @@ function movHTML(m) {
     </div>`;
   }
   const gasto = m.tipo === 'Gasto';
-  return `<div class="mov">
+  return `<div class="mov" data-edit="${escapeHtml(m.id)}">
     <div class="mov-ico" aria-hidden="true">${emojiDe(m.categoria, m.tipo)}</div>
     <div class="mov-txt">
-      <span class="t">${escapeHtml(m.categoria)}${m.esHormiga ? '<span class="badge">hormiga</span>' : ''}${ambitoDe(m) === 'INMOV' && st.ambito !== 'INMOV' ? '<span class="tag inmov">INMOV</span>' : ''}</span>
+      <span class="t">${porSubir(m)}${escapeHtml(m.categoria)}${m.esHormiga ? '<span class="badge">hormiga</span>' : ''}${ambitoDe(m) === 'INMOV' && st.ambito !== 'INMOV' ? '<span class="tag inmov">INMOV</span>' : ''}</span>
       <span class="s">${escapeHtml(fechaCorta(m.fecha))} · ${escapeHtml((cuentaPorId(m.cuenta) || {}).nombre || m.medio)}${m.descripcion ? ' · ' + escapeHtml(m.descripcion) : ''}</span>
     </div>
     <span class="mov-amt ${gasto ? 'red' : 'green'}">${gasto ? '−' : '+'}${money(m.monto)}</span>
@@ -686,32 +690,89 @@ function saludo() {
 // ============================================================
 
 let refrescando = false;
+let sinRed = false;
+
+/** Pinta lo guardado en el teléfono (incluye lo que falta por subir) */
+function pintarLocal() {
+  const d = local.datos();
+  st.movs = d.movs;
+  st.metas = d.metas;
+  st.pres = d.pres;
+  st.cuentas = d.cuentas;
+  st.cuentasOk = d.cuentasOk;
+  if (local.hayCopia() || local.pendientes().length) renderTodo();
+  pintarEstado();
+}
+
+function pintarEstado() {
+  const cola = local.pendientes();
+  const errores = cola.filter((o) => o.error).length;
+  const n = cola.length - errores;
+  const partes = [];
+  if (sinRed) partes.push('Sin internet');
+  if (n) partes.push(`${n} ${n === 1 ? 'cambio guardado' : 'cambios guardados'} en el teléfono, por subir`);
+  else if (sinRed) partes.push('puedes seguir anotando');
+  if (errores) partes.push(`${errores} con error (toca para revisar)`);
+  const el = $('#sync-estado');
+  el.textContent = partes.join(' · ');
+  el.classList.toggle('hidden', !partes.length);
+  el.classList.toggle('error', errores > 0);
+}
+
+const NOMBRES = {
+  addMovimiento: 'Nuevo movimiento', updateMovimiento: 'Editar movimiento', deleteMovimiento: 'Borrar movimiento',
+  setPresupuesto: 'Límite', deletePresupuesto: 'Quitar límite', addMeta: 'Nueva meta', abonarMeta: 'Abono a meta',
+  deleteMeta: 'Borrar meta', addCuenta: 'Nueva cuenta', updateCuenta: 'Ajustar cuenta', deleteCuenta: 'Borrar cuenta',
+};
+
+function renderErrores() {
+  $('#sync-errores').innerHTML = local.pendientes().filter((o) => o.error).map((o) => {
+    const x = o.data;
+    const detalle = [x.categoria || x.nombre, x.monto ? money(x.monto) : '', x.fecha].filter(Boolean).join(' · ');
+    return `<div class="stat-row"><span class="strong">${NOMBRES[o.accion]}${detalle ? ': ' + escapeHtml(detalle) : ''}</span>
+      <span class="muted xs">${escapeHtml(o.error)}</span>
+      <div class="stat-head"><button type="button" class="link-btn" data-reintentar="${o.uid}">Reintentar</button>
+      <button type="button" class="link-btn" data-descartar="${o.uid}">Descartar</button></div></div>`;
+  }).join('');
+}
 
 async function refresh(manual = false) {
-  if (refrescando) return;
+  pintarLocal();
+  if (!isConfigured()) return;
+  if (refrescando) { local.sincronizar().catch(() => {}); return; }
   refrescando = true;
   const btn = $('#btn-refresh');
   btn.classList.add('spinning');
   btn.disabled = true;
   const minimo = new Promise((r) => setTimeout(r, manual ? 700 : 0));
   try {
-    const cuentasP = api.getCuentas().then((c) => { st.cuentasOk = true; return c; }).catch(() => { st.cuentasOk = false; return []; });
-    const [movs, metas, pres, cuentas] = await Promise.all([api.getMovimientos(), api.getAhorros(), api.getPresupuesto(), cuentasP, minimo]);
-    st.cuentas = cuentas;
-    st.movs = movs;
-    st.metas = metas;
-    st.pres = pres;
-    renderTodo();
-    if (manual) toast('Actualizado');
+    const [res] = await Promise.all([local.sincronizar(), minimo]);
+    sinRed = false;
+    pintarLocal();
+    if (res.rechazados) toast('Un cambio no se pudo subir. Toca el aviso para revisarlo.', 'error');
+    else if (manual) toast('Actualizado');
     else setTimeout(avisarAlAbrir, 600);
   } catch (err) {
-    toast(err.message, 'error');
-    if (err.message === 'No autorizado') logout();
+    if (err.message === 'No autorizado') {
+      toast(err.message, 'error');
+      logout();
+    } else {
+      sinRed = true;
+      pintarLocal();
+      if (!local.hayCopia()) toast('Necesito internet la primera vez para traer tus datos', 'error');
+      else if (manual) toast('Sin conexión. Ves lo guardado en el teléfono.', 'error');
+    }
   } finally {
     btn.classList.remove('spinning');
     btn.disabled = false;
     refrescando = false;
   }
+}
+
+/** Guarda un cambio en el teléfono y trata de subirlo */
+function cambiar(accion, data) {
+  local.guardar(accion, data);
+  refresh();
 }
 
 // ============================================================
@@ -790,12 +851,44 @@ function renderChips() {
 
 function resetMovForm(tipo = 'Gasto') {
   const form = $('#mov-form');
+  st.editando = '';
   $('#mov-titulo').textContent = 'Nuevo movimiento';
   form.reset();
   form.fecha.value = hoyISO();
   form.cuenta.value = '';
   setMedio('Débito');
   setTipo(tipo);
+}
+
+/** Tocar un movimiento: abrirlo para corregirlo */
+function abrirEdicion(id) {
+  const m = st.movs.find((x) => x.id === id);
+  if (!m) return;
+  const form = $('#mov-form');
+  resetMovForm(m.tipo);
+  st.editando = id;
+  $('#mov-titulo').textContent = 'Editar movimiento';
+  form.cuenta.value = m.cuenta || '';
+  chipsCuentas('#cuenta-chips', m.cuenta);
+  if (m.tipo === 'Traspaso') {
+    form.cuentaDestino.value = m.cuentaDestino;
+    chipsCuentas('#destino-chips', m.cuentaDestino, m.cuenta);
+  } else {
+    const chip = [...document.querySelectorAll('#cat-chips .chip')].find((c) => c.dataset.cat === m.categoria);
+    form.categoria.value = m.categoria;
+    if (chip) chip.classList.add('active');
+    else {
+      $('#cat-otra').classList.remove('hidden');
+      $('#cat-otra').value = m.categoria;
+    }
+    setMedio(m.medio);
+  }
+  form.monto.value = m.monto;
+  form.fecha.value = m.fecha;
+  form.descripcion.value = m.descripcion || '';
+  form.esHormiga.checked = Boolean(m.esHormiga);
+  form.esInmov.checked = ambitoDe(m) === 'INMOV';
+  abrir('#sheet-mov');
 }
 
 /** "Pagar tarjeta": un traspaso hacia la tarjeta, con todo listo */
@@ -865,9 +958,8 @@ function initMovSheet() {
     if (chip) setMedio(chip.dataset.medio);
   });
 
-  form.addEventListener('submit', async (e) => {
+  form.addEventListener('submit', (e) => {
     e.preventDefault();
-    const btn = form.querySelector('button[type=submit]');
     const tras = form.tipo.value === 'Traspaso';
     const mov = {
       fecha: form.fecha.value,
@@ -890,20 +982,12 @@ function initMovSheet() {
       mov.ambito = (o && o.ambito === 'INMOV') || (d && d.ambito === 'INMOV') ? 'INMOV' : 'Personal';
     }
 
-    btn.disabled = true;
-    btn.textContent = 'Guardando…';
-    try {
-      await api.addMovimiento(mov);
-      cerrar('#sheet-mov');
-      toast(tras && (cuentaPorId(mov.cuentaDestino) || {}).tipo === 'Crédito' ? 'Pago de tarjeta guardado. La deuda bajó' : tras ? 'Traspaso guardado' : mov.tipo === 'Gasto' ? 'Gasto guardado' : 'Ingreso guardado');
-      st.tipIdx = 0;
-      refresh();
-    } catch (err) {
-      toast(err.message, 'error');
-    } finally {
-      btn.disabled = false;
-      btn.textContent = 'Guardar';
-    }
+    const editando = st.editando;
+    const msg = editando ? 'Cambios guardados' : tras && (cuentaPorId(mov.cuentaDestino) || {}).tipo === 'Crédito' ? 'Pago de tarjeta guardado. La deuda bajó' : tras ? 'Traspaso guardado' : mov.tipo === 'Gasto' ? 'Gasto guardado' : 'Ingreso guardado';
+    st.tipIdx = 0;
+    cerrar('#sheet-mov');
+    cambiar(editando ? 'updateMovimiento' : 'addMovimiento', editando ? { id: editando, ...mov } : mov);
+    toast(msg);
   });
 }
 
@@ -924,146 +1008,111 @@ function confirmarDosToques(btn, textoConfirmar) {
 }
 
 function initAcciones() {
-  // Borrar movimiento
-  $('#mov-list').addEventListener('click', async (e) => {
+  // Movimientos: tocar para editar, ✕ para borrar
+  $('#mov-list').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-del]');
-    if (!btn || !confirmarDosToques(btn, '¿Borrar?')) return;
-    btn.disabled = true;
-    try {
-      await api.deleteMovimiento(btn.dataset.del);
+    if (btn) {
+      if (!confirmarDosToques(btn, '¿Borrar?')) return;
+      cambiar('deleteMovimiento', { id: btn.dataset.del });
       toast('Movimiento eliminado');
-      refresh();
-    } catch (err) {
-      toast(err.message, 'error');
-      btn.disabled = false;
+      return;
     }
+    const fila = e.target.closest('[data-edit]');
+    if (fila) abrirEdicion(fila.dataset.edit);
   });
 
   // Metas: abonar y eliminar
-  $('#metas-list').addEventListener('submit', async (e) => {
+  $('#metas-list').addEventListener('submit', (e) => {
     const f = e.target.closest('[data-abonar]');
     if (!f) return;
     e.preventDefault();
     const monto = Number(f.monto.value);
     if (!(monto > 0)) return;
-    const b = f.querySelector('button');
-    b.disabled = true;
-    try {
-      await api.abonarMeta(f.dataset.abonar, monto);
-      toast(`¡${money(monto)} abonados! THOR está orgulloso`);
-      refresh();
-    } catch (err) {
-      toast(err.message, 'error');
-      b.disabled = false;
-    }
+    cambiar('abonarMeta', { id: f.dataset.abonar, monto });
+    toast(`¡${money(monto)} abonados! THOR está orgulloso`);
   });
-  $('#metas-list').addEventListener('click', async (e) => {
+  $('#metas-list').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-meta-del]');
     if (!btn || !confirmarDosToques(btn, '¿Seguro?')) return;
-    try {
-      await api.deleteMeta(btn.dataset.metaDel);
-      toast('Meta eliminada');
-      refresh();
-    } catch (err) {
-      toast(err.message, 'error');
-    }
+    cambiar('deleteMeta', { id: btn.dataset.metaDel });
+    toast('Meta eliminada');
   });
-  $('#meta-form').addEventListener('submit', async (e) => {
+  $('#meta-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const f = e.target;
-    const b = f.querySelector('button[type=submit]');
-    b.disabled = true;
-    try {
-      await api.addMeta({
-        nombre: f.nombre.value.trim(),
-        montoObjetivo: Number(f.montoObjetivo.value),
-        montoActual: Number(f.montoActual.value || 0),
-        fechaLimite: f.fechaLimite.value || '',
-      });
-      f.reset();
-      toast('Meta creada');
-      refresh();
-    } catch (err) {
-      toast(err.message, 'error');
-    } finally {
-      b.disabled = false;
-    }
+    const data = {
+      nombre: f.nombre.value.trim(),
+      montoObjetivo: Number(f.montoObjetivo.value),
+      montoActual: Number(f.montoActual.value || 0),
+      fechaLimite: f.fechaLimite.value || '',
+    };
+    if (!data.nombre) return toast('La meta necesita un nombre', 'error');
+    cambiar('addMeta', data);
+    f.reset();
+    toast('Meta creada');
   });
 
   // Cuentas: ajustar saldo, eliminar, agregar
-  $('#cuentas-list').addEventListener('submit', async (e) => {
+  $('#cuentas-list').addEventListener('submit', (e) => {
     const f = e.target.closest('[data-ajustar]');
     if (!f) return;
     e.preventDefault();
-    const b = f.querySelector('button');
-    b.disabled = true;
-    try {
-      await api.updateCuenta({ id: f.dataset.ajustar, saldoInicial: Number(f.saldo.value) });
-      toast('Saldo ajustado');
-      refresh();
-    } catch (err) {
-      toast(err.message, 'error');
-      b.disabled = false;
-    }
+    cambiar('updateCuenta', { id: f.dataset.ajustar, saldoInicial: Number(f.saldo.value) });
+    toast('Saldo ajustado');
   });
-  $('#cuentas-list').addEventListener('click', async (e) => {
+  $('#cuentas-list').addEventListener('click', (e) => {
     const pagar = e.target.closest('[data-pagar]');
     if (pagar) return abrirPagoTarjeta(pagar.dataset.pagar);
     const btn = e.target.closest('[data-cuenta-del]');
     if (!btn || !confirmarDosToques(btn, '¿Seguro?')) return;
-    try {
-      await api.deleteCuenta(btn.dataset.cuentaDel);
-      toast('Cuenta eliminada');
-      refresh();
-    } catch (err) {
-      toast(err.message, 'error');
-    }
+    cambiar('deleteCuenta', { id: btn.dataset.cuentaDel });
+    toast('Cuenta eliminada');
   });
-  $('#cuenta-form').addEventListener('submit', async (e) => {
+  $('#cuenta-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const f = e.target;
-    const b = f.querySelector('button[type=submit]');
-    b.disabled = true;
-    try {
-      await api.addCuenta({ nombre: f.nombre.value.trim(), tipo: f.tipo.value, ambito: f.ambito.value, saldoInicial: Number(f.saldo.value || 0) });
-      f.reset();
-      toast('Cuenta agregada');
-      refresh();
-    } catch (err) {
-      toast(err.message, 'error');
-    } finally {
-      b.disabled = false;
-    }
+    const data = { nombre: f.nombre.value.trim(), tipo: f.tipo.value, ambito: f.ambito.value, saldoInicial: Number(f.saldo.value || 0) };
+    if (!data.nombre) return toast('La cuenta necesita un nombre', 'error');
+    cambiar('addCuenta', data);
+    f.reset();
+    toast('Cuenta agregada');
   });
 
   // Presupuesto
-  $('#pres-form').addEventListener('submit', async (e) => {
+  $('#pres-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const f = e.target;
-    const b = f.querySelector('button[type=submit]');
-    b.disabled = true;
-    try {
-      await api.setPresupuesto(f.categoria.value, Number(f.limite.value));
-      f.limite.value = '';
-      toast('Límite guardado');
-      refresh();
-    } catch (err) {
-      toast(err.message, 'error');
-    } finally {
-      b.disabled = false;
-    }
+    cambiar('setPresupuesto', { categoria: f.categoria.value, limiteMensual: Number(f.limite.value) });
+    f.limite.value = '';
+    toast('Límite guardado');
   });
-  $('#pres-list').addEventListener('click', async (e) => {
+  $('#pres-list').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-pres-del]');
     if (!btn || !confirmarDosToques(btn, '¿Seguro?')) return;
-    try {
-      await api.deletePresupuesto(btn.dataset.presDel);
-      toast('Límite quitado');
-      refresh();
-    } catch (err) {
-      toast(err.message, 'error');
-    }
+    cambiar('deletePresupuesto', { categoria: btn.dataset.presDel });
+    toast('Límite quitado');
   });
+
+  // Estado de sincronización y cambios con error
+  $('#sync-estado').addEventListener('click', () => {
+    if (!local.pendientes().some((o) => o.error)) return refresh(true);
+    renderErrores();
+    abrir('#sheet-ajustes');
+  });
+  $('#sync-errores').addEventListener('click', (e) => {
+    const r = e.target.closest('[data-reintentar]');
+    const d = e.target.closest('[data-descartar]');
+    if (r) local.reintentar(r.dataset.reintentar);
+    else if (d && confirmarDosToques(d, '¿Descartar?')) local.descartar(d.dataset.descartar);
+    else return;
+    renderErrores();
+    refresh();
+  });
+  window.addEventListener('online', () => refresh());
+  window.addEventListener('offline', () => { sinRed = true; pintarEstado(); });
+  setInterval(() => {
+    if (document.visibilityState === 'visible' && local.pendientes().some((o) => !o.error)) refresh();
+  }, 30000);
 }
 
 // ============================================================
@@ -1084,7 +1133,7 @@ function startApp() {
 }
 
 // ---------- Actualización automática ----------
-const APP_VERSION = '9';
+const APP_VERSION = '10';
 
 /** Si GitHub tiene una versión más nueva, recarga la app saltándose lo guardado */
 async function revisarVersion() {
@@ -1100,7 +1149,9 @@ async function revisarVersion() {
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') revisarVersion();
+  if (document.visibilityState !== 'visible') return;
+  revisarVersion();
+  if (isConfigured()) refresh();
 });
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -1155,8 +1206,13 @@ document.addEventListener('DOMContentLoaded', async () => {
   });
 
   $('#btn-refresh').addEventListener('click', () => refresh(true));
-  $('#btn-ajustes').addEventListener('click', () => abrir('#sheet-ajustes'));
-  $('#btn-logout').addEventListener('click', logout);
+  $('#btn-ajustes').addEventListener('click', () => { renderErrores(); abrir('#sheet-ajustes'); });
+  $('#btn-logout').addEventListener('click', (e) => {
+    const n = local.pendientes().length;
+    if (n && !confirmarDosToques(e.currentTarget, `Se perderán ${n} cambios sin subir. ¿Seguro?`)) return;
+    local.borrarCopia();
+    logout();
+  });
   $('#btn-link').addEventListener('click', async () => {
     const link = linkMagico();
     if (!link) return toast('Conéctate primero', 'error');
@@ -1164,6 +1220,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       ? toast('Link copiado. Guárdalo en un lugar privado.')
       : toast('No se pudo copiar el link', 'error');
   });
+
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 
   await conectarDesdeLink();
   isConfigured() ? startApp() : showView('view-setup');

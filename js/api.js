@@ -51,6 +51,17 @@ async function parse(res) {
   return json.data;
 }
 
+/** fetch con tiempo máximo: una red sin salida no deja la app esperando */
+async function pedir(url, opciones) {
+  const control = new AbortController();
+  const reloj = setTimeout(() => control.abort(), 30000);
+  try {
+    return await parse(await fetch(url, { ...opciones, signal: control.signal }));
+  } finally {
+    clearTimeout(reloj);
+  }
+}
+
 function requireConfig(override) {
   const c = override || getConfig();
   if (!c || !c.url || !c.key) throw new ApiError('La app no está configurada');
@@ -61,20 +72,18 @@ function requireConfig(override) {
 export async function apiGet(action, params = {}, override) {
   const { url, key } = requireConfig(override);
   const qs = new URLSearchParams({ action, key, ...params });
-  const res = await fetch(`${url}?${qs}`, { method: 'GET', redirect: 'follow' });
-  return parse(res);
+  return pedir(`${url}?${qs}`, { method: 'GET', redirect: 'follow' });
 }
 
 /** POST con body JSON enviado como text/plain (evita el preflight CORS) */
 export async function apiPost(action, data = {}) {
   const { url, key } = requireConfig();
-  const res = await fetch(url, {
+  return pedir(url, {
     method: 'POST',
     redirect: 'follow',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify({ key, action, data }),
   });
-  return parse(res);
 }
 
 // ---------- Endpoints con nombre (lo que usa app.js) ----------
