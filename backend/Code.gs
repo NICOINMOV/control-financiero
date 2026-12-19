@@ -593,8 +593,12 @@ function calcularAlertasThor_() {
   });
 
   // Gastos personales vs ingresos personales
+  // (el traspaso de una cuenta INMOV a una personal es sueldo: cuenta como ingreso)
+  const ambitoCuenta = {};
+  cuentas.forEach(function (c) { ambitoCuenta[c.id] = c.ambito; });
   let ing = 0, gas = 0;
   movs.forEach(function (m) {
+    if (m.tipo === 'Traspaso' && ambitoCuenta[m.cuenta] === 'INMOV' && ambitoCuenta[m.cuentaDestino] === 'Personal') { ing += m.monto; return; }
     if ((m.ambito || 'Personal') !== 'Personal') return;
     if (m.tipo === 'Ingreso') ing += m.monto;
     if (m.tipo === 'Gasto') gas += m.monto;
