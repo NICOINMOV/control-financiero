@@ -237,9 +237,24 @@ function rango(periodo, offset = 0) {
 
 const ambitoDe = (m) => m.ambito || 'Personal';
 
+/** Traspaso de una cuenta INMOV a una personal: para lo personal es sueldo */
+function esSueldo(m) {
+  if (m.tipo !== 'Traspaso') return false;
+  const o = cuentaPorId(m.cuenta), d = cuentaPorId(m.cuentaDestino);
+  return Boolean(o && d && o.ambito === 'INMOV' && d.ambito !== 'INMOV');
+}
+
+/** Movimientos de un ámbito. En Personal, el sueldo se ve como ingreso (el dato guardado no cambia) */
+function deAmbito(lista, ambito) {
+  if (ambito === 'Todo') return lista;
+  if (ambito !== 'Personal') return lista.filter((m) => ambitoDe(m) === ambito);
+  return lista.filter((m) => ambitoDe(m) === 'Personal' || esSueldo(m))
+    .map((m) => (esSueldo(m) ? { ...m, tipo: 'Ingreso', categoria: 'Sueldo', sueldo: true } : m));
+}
+
 function movsDe(periodo, offset = 0, ambito = st.ambito) {
   const [a, b] = rango(periodo, offset);
-  return st.movs.filter((m) => m.fecha >= a && m.fecha <= b && (ambito === 'Todo' || ambitoDe(m) === ambito));
+  return deAmbito(st.movs.filter((m) => m.fecha >= a && m.fecha <= b), ambito);
 }
 
 /** Saldo actual = saldo inicial + movimientos registrados después de fijarlo */
@@ -585,18 +600,10 @@ const ultimaFecha = () => st.movs.reduce((a, m) => (m.fecha > a && m.fecha <= ho
 /** Mes a la vista: el elegido o, si no se ha elegido, el último con movimientos */
 const mesVisto = () => st.mesSel || ultimaFecha().slice(0, 7) || mesActual();
 const movsMes = (ym, ambito = st.ambito) =>
-  st.movs.filter((m) => m.fecha.slice(0, 7) === ym && (ambito === 'Todo' || ambitoDe(m) === ambito));
+  deAmbito(st.movs.filter((m) => m.fecha.slice(0, 7) === ym), ambito);
 
 /** Movimientos que alimentan la pestaña Resumen según el período elegido */
 const movsResumen = (ambito = st.ambito) => (st.periodo === 'mes' ? movsMes(mesVisto(), ambito) : movsDe(st.periodo, 0, ambito));
-
-/** Plata que pasó de cuentas INMOV a cuentas personales: es traspaso, no ingreso */
-function sueldoDesdeInmov(ym) {
-  return movsMes(ym, 'Todo').reduce((s, m) => {
-    const o = cuentaPorId(m.cuenta), d = cuentaPorId(m.cuentaDestino);
-    return m.tipo === 'Traspaso' && o && d && o.ambito === 'INMOV' && d.ambito !== 'INMOV' ? s + m.monto : s;
-  }, 0);
-}
 
 function irAMes(ym) {
   st.mesSel = ym;
@@ -623,8 +630,8 @@ function renderResumen() {
   // ---- Gastado / no gastado ----
   const notas = [];
   if (ym === mesActual() && ultima && ultima < hoyISO()) notas.push(`Lo último anotado es del ${fechaCorta(ultima)}. Lo que vino después todavía no aparece.`);
-  const sueldo = st.ambito === 'Personal' ? sueldoDesdeInmov(ym) : 0;
-  if (sueldo) notas.push(`Además pasaste ${money(sueldo)} de INMOV a tus cuentas. Es traspaso, así que no cuenta como ingreso.`);
+  const sueldo = lista.reduce((s, m) => (m.sueldo ? s + m.monto : s), 0);
+  if (sueldo) notas.push(`Lo que entró incluye ${money(sueldo)} que te pasaste desde INMOV (tu sueldo).`);
   const pie = notas.map((n) => `<span class="muted xs">${escapeHtml(n)}</span>`).join('');
 
   if (!t.ing && !t.gas) {
@@ -1293,7 +1300,7 @@ function startApp() {
 }
 
 // ---------- Actualización automática ----------
-const APP_VERSION = '11';
+const APP_VERSION = '12';
 
 /** Si GitHub tiene una versión más nueva, recarga la app saltándose lo guardado */
 async function revisarVersion() {
