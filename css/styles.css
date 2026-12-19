@@ -521,3 +521,53 @@ select.input { -webkit-appearance: none; appearance: none; }
 .sync-estado.error { border-color: #f87171; color: #f87171; background: rgba(248, 113, 113, .12); }
 .sync-estado.hidden { display: none; }
 .mov[data-edit] { cursor: pointer; }
+
+/* ---------- Resumen del mes y calendario ---------- */
+.mes-nav { display: flex; align-items: center; justify-content: space-between; }
+.mes-nav .icon-btn { font-size: 24px; line-height: 1; }
+.mes-nav .icon-btn:disabled { opacity: 0.3; }
+.duo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.duo > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.duo-n { font-family: var(--font-num); font-size: clamp(20px, 6.6vw, 28px); font-weight: 700; letter-spacing: -0.5px; white-space: nowrap; }
+.cal-semana, .cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.cal-semana { margin-bottom: 6px; text-align: center; font-size: 11px; font-weight: 600; color: var(--muted); }
+.dia {
+  position: relative;
+  height: 52px;
+  padding: 5px 0 0;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+.dia.con-gasto { background: rgba(248, 113, 113, var(--i, 0.1)); }
+.dia.sin-datos { background: transparent; border-color: var(--surface-2); }
+.dia.sin-datos .dia-n { color: #64748B; }
+.dia.hoy { border-color: var(--gold); }
+.dia.sel { border-color: var(--text); box-shadow: 0 0 0 1px var(--text); }
+.dia-n { font-size: 12px; font-weight: 600; }
+.dia-g { font-family: var(--font-num); font-size: 12px; font-weight: 600; }
+.dia-i { position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+#dia-titulo::first-letter { text-transform: uppercase; }
+.anio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.mes {
+  min-height: 72px;
+  padding: 8px 4px;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  background: var(--surface-2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-family: var(--font-num);
+  font-size: 14px;
+  font-weight: 600;
+}
+.mes-n { font-family: var(--font); font-size: 12px; color: var(--muted); }
+.mes.sel { border-color: var(--gold); }
+.mes:disabled { opacity: 0.35; }

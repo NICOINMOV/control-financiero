@@ -20,8 +20,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=10" />
-  <script type="module" src="js/app.js?v=10"></script>
+  <link rel="stylesheet" href="css/styles.css?v=11" />
+  <script type="module" src="js/app.js?v=11"></script>
 </head>
 <body>
 
@@ -117,8 +117,30 @@
         <div id="mov-list" class="list"></div>
       </div>
 
-      <!-- ---------- ESTADÍSTICAS ---------- -->
+      <!-- ---------- RESUMEN ---------- -->
       <div id="tab-stats" data-tab class="hidden">
+        <!-- Solo con el período "Mes" -->
+        <div id="resumen-mes" class="stack">
+          <div class="mes-nav">
+            <button type="button" id="mes-ant" class="icon-btn" aria-label="Mes anterior">‹</button>
+            <h2 id="mes-titulo" aria-live="polite">—</h2>
+            <button type="button" id="mes-sig" class="icon-btn" aria-label="Mes siguiente">›</button>
+          </div>
+          <div id="mes-resumen" class="card balance"></div>
+          <div class="card">
+            <div class="cal-semana" aria-hidden="true"><span>L</span><span>M</span><span>M</span><span>J</span><span>V</span><span>S</span><span>D</span></div>
+            <div id="cal" class="cal"></div>
+            <p class="muted xs mt8">Toca un día para ver qué pasó. El punto verde es plata que entró.</p>
+          </div>
+          <div id="dia-detalle" class="card hidden">
+            <div class="section-head"><h2 id="dia-titulo"></h2><span class="muted small" id="dia-total"></span></div>
+            <div id="dia-list" class="list"></div>
+          </div>
+          <div class="card">
+            <h2 class="mb12" id="anio-titulo"></h2>
+            <div id="anio" class="anio"></div>
+          </div>
+        </div>
         <div class="card">
           <h2 class="mb12">Gastos por categoría</h2>
           <div id="stats-cat" class="stack"></div>
@@ -177,7 +199,7 @@
       <!-- ---------- PRESUPUESTO ---------- -->
       <div id="tab-presupuesto" data-tab class="hidden">
         <div class="card">
-          <h2 class="mb4">Presupuesto del mes</h2>
+          <h2 class="mb4" id="pres-titulo">Presupuesto del mes</h2>
           <p class="muted small mb12">Pon un límite por categoría y THOR te avisa cuando te acerques.</p>
           <div id="pres-list" class="stack"></div>
         </div>
@@ -196,9 +218,9 @@
         <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 10 9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
         <span>Inicio</span>
       </button>
-      <button type="button" data-goto="stats" aria-label="Estadísticas">
-        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 20V10M12 20V4M6 20v-6"/></svg>
-        <span>Gráficos</span>
+      <button type="button" data-goto="stats" aria-label="Resumen">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>
+        <span>Resumen</span>
       </button>
       <button type="button" id="btn-nuevo" class="fab" aria-label="Nuevo movimiento">
         <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>

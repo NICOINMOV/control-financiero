@@ -189,6 +189,8 @@ const st = {
   periodo: 'mes',
   ambito: 'Personal',
   tab: 'inicio',
+  mesSel: '', // mes elegido en Resumen (YYYY-MM)
+  diaSel: '', // día tocado en el calendario
   tipIdx: 0,
 };
 
@@ -561,9 +563,146 @@ function movHTML(m) {
   </div>`;
 }
 
+// ---------- Resumen del mes y calendario ----------
+
+const p2 = (n) => String(n).padStart(2, '0');
+const mesActual = () => hoyISO().slice(0, 7);
+const nombreDe = (ym, opts) => {
+  const [y, m] = ym.split('-').map(Number);
+  const t = new Intl.DateTimeFormat('es-CL', opts).format(new Date(y, m - 1, 1));
+  return t[0].toUpperCase() + t.slice(1);
+};
+const mesLargo = (ym) => nombreDe(ym, { month: 'long', year: 'numeric' });
+const mesMas = (ym, n) => {
+  const [y, m] = ym.split('-').map(Number);
+  const d = new Date(y, m - 1 + n, 1);
+  return `${d.getFullYear()}-${p2(d.getMonth() + 1)}`;
+};
+const corto = (n) => (n >= 999500 ? (n / 1e6).toFixed(1).replace('.', ',') + 'M' : n >= 1000 ? Math.round(n / 1000) + 'k' : String(Math.round(n)));
+
+/** Última fecha anotada (sin contar fechas futuras): después de ella no se sabe si hubo gastos */
+const ultimaFecha = () => st.movs.reduce((a, m) => (m.fecha > a && m.fecha <= hoyISO() ? m.fecha : a), '');
+/** Mes a la vista: el elegido o, si no se ha elegido, el último con movimientos */
+const mesVisto = () => st.mesSel || ultimaFecha().slice(0, 7) || mesActual();
+const movsMes = (ym, ambito = st.ambito) =>
+  st.movs.filter((m) => m.fecha.slice(0, 7) === ym && (ambito === 'Todo' || ambitoDe(m) === ambito));
+
+/** Movimientos que alimentan la pestaña Resumen según el período elegido */
+const movsResumen = (ambito = st.ambito) => (st.periodo === 'mes' ? movsMes(mesVisto(), ambito) : movsDe(st.periodo, 0, ambito));
+
+/** Plata que pasó de cuentas INMOV a cuentas personales: es traspaso, no ingreso */
+function sueldoDesdeInmov(ym) {
+  return movsMes(ym, 'Todo').reduce((s, m) => {
+    const o = cuentaPorId(m.cuenta), d = cuentaPorId(m.cuentaDestino);
+    return m.tipo === 'Traspaso' && o && d && o.ambito === 'INMOV' && d.ambito !== 'INMOV' ? s + m.monto : s;
+  }, 0);
+}
+
+function irAMes(ym) {
+  st.mesSel = ym;
+  st.diaSel = '';
+  renderResumen();
+  renderStats();
+  renderPres();
+}
+
+function renderResumen() {
+  $('#resumen-mes').classList.toggle('hidden', st.periodo !== 'mes');
+  if (st.periodo !== 'mes') return;
+
+  const ym = mesVisto();
+  const lista = movsMes(ym);
+  const t = totales(lista);
+  const ultima = ultimaFecha();
+  const primera = st.movs.reduce((a, m) => (!a || m.fecha < a ? m.fecha : a), '');
+
+  $('#mes-titulo').textContent = mesLargo(ym);
+  $('#mes-ant').disabled = ym <= (primera.slice(0, 7) || ym);
+  $('#mes-sig').disabled = ym >= mesActual();
+
+  // ---- Gastado / no gastado ----
+  const notas = [];
+  if (ym === mesActual() && ultima && ultima < hoyISO()) notas.push(`Lo último anotado es del ${fechaCorta(ultima)}. Lo que vino después todavía no aparece.`);
+  const sueldo = st.ambito === 'Personal' ? sueldoDesdeInmov(ym) : 0;
+  if (sueldo) notas.push(`Además pasaste ${money(sueldo)} de INMOV a tus cuentas. Es traspaso, así que no cuenta como ingreso.`);
+  const pie = notas.map((n) => `<span class="muted xs">${escapeHtml(n)}</span>`).join('');
+
+  if (!t.ing && !t.gas) {
+    $('#mes-resumen').innerHTML = `<span class="strong">Sin ingresos ni gastos anotados</span><span class="muted small">Cuando cargues este mes, aquí verás cuánto gastaste y cuánto no.</span>${pie}`;
+  } else {
+    const pc = pct(t.gas, t.ing);
+    const usado = !t.ing ? 'No hay ingresos anotados este mes' : t.bal >= 0 ? `Gastaste el ${pc}% de lo que entró` : `Gastaste ${money(-t.bal)} más de lo que entró`;
+    $('#mes-resumen').innerHTML = `
+      <div class="duo">
+        <div><span class="muted small">Gastado</span><span class="duo-n red">${money(t.gas)}</span></div>
+        <div><span class="muted small">${t.bal >= 0 ? 'No gastado' : 'Gastado de más'}</span><span class="duo-n ${t.bal >= 0 ? 'green' : 'red'}">${money(Math.abs(t.bal))}</span></div>
+      </div>
+      <div class="bar ${t.bal < 0 ? 'over' : pc >= 80 ? 'warn' : ''}"><div style="width:${t.ing ? Math.min(100, pc) : 100}%"></div></div>
+      <span class="small">${usado}</span>
+      <div class="trio">
+        <div><span class="muted xs">Entró</span><span class="green strong">${money(t.ing)}</span></div>
+        <div><span class="muted xs">Hormiga</span><span class="gold strong">${money(t.hor)}</span></div>
+        <div><span class="muted xs">Días sin gastar</span><span class="strong" id="dias-sin"></span></div>
+      </div>${pie}`;
+  }
+
+  // ---- Calendario (parte en lunes) ----
+  const [y, m] = ym.split('-').map(Number);
+  const nDias = new Date(y, m, 0).getDate();
+  const vacios = (new Date(y, m - 1, 1).getDay() + 6) % 7;
+  const dias = {};
+  lista.forEach((x) => {
+    const d = (dias[x.fecha] ||= { gas: 0, ing: 0, n: 0 });
+    d.n++;
+    if (x.tipo === 'Gasto') d.gas += x.monto;
+    if (x.tipo === 'Ingreso') d.ing += x.monto;
+  });
+  const max = Math.max(1, ...Object.values(dias).map((d) => d.gas));
+  let sinGasto = 0, html = '<span></span>'.repeat(vacios);
+  for (let i = 1; i <= nDias; i++) {
+    const iso = `${ym}-${p2(i)}`;
+    const d = dias[iso] || { gas: 0, ing: 0, n: 0 };
+    const conDatos = iso >= primera && iso <= ultima;
+    if (conDatos && !d.gas) sinGasto++;
+    // La raíz suaviza: un día de arriendo no deja al resto sin color
+    const fondo = d.gas ? ` style="--i:${(0.1 + 0.4 * Math.sqrt(d.gas / max)).toFixed(2)}"` : '';
+    const clases = ['dia', d.gas ? 'con-gasto' : '', conDatos || d.n ? '' : 'sin-datos', iso === hoyISO() ? 'hoy' : '', iso === st.diaSel ? 'sel' : ''].filter(Boolean).join(' ');
+    const voz = `${i}: ${d.gas ? 'gastaste ' + money(d.gas) : conDatos ? 'sin gastos' : 'sin datos'}${d.ing ? ', entró ' + money(d.ing) : ''}`;
+    html += `<button type="button" class="${clases}" data-dia="${iso}" aria-label="${escapeHtml(voz)}" aria-pressed="${iso === st.diaSel}"${fondo}>
+      <span class="dia-n">${i}</span><span class="dia-g">${d.gas ? corto(d.gas) : ''}</span>${d.ing ? '<i class="dia-i"></i>' : ''}</button>`;
+  }
+  $('#cal').innerHTML = html;
+  if ($('#dias-sin')) $('#dias-sin').textContent = sinGasto;
+
+  // ---- Detalle del día tocado ----
+  $('#dia-detalle').classList.toggle('hidden', !st.diaSel);
+  if (st.diaSel) {
+    const delDia = lista.filter((x) => x.fecha === st.diaSel);
+    const td = totales(delDia);
+    const [dy, dm, dd] = st.diaSel.split('-').map(Number);
+    $('#dia-titulo').textContent = new Intl.DateTimeFormat('es-CL', { weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(dy, dm - 1, dd));
+    $('#dia-total').textContent = td.gas ? `Gastado ${money(td.gas)}` : '';
+    $('#dia-list').innerHTML = delDia.length
+      ? delDia.map(movHTML).join('')
+      : `<div class="empty">${st.diaSel > ultima ? 'Aún no hay datos de este día.' : 'Sin movimientos este día.'}</div>`;
+  }
+
+  // ---- Los 12 meses del año ----
+  $('#anio-titulo').textContent = `Año ${y}`;
+  $('#anio').innerHTML = Array.from({ length: 12 }, (_, i) => {
+    const k = `${y}-${p2(i + 1)}`;
+    const tk = totales(movsMes(k));
+    const hay = tk.ing || tk.gas;
+    return `<button type="button" class="mes${k === ym ? ' sel' : ''}" data-mes="${k}"${k > mesActual() || k < primera.slice(0, 7) ? ' disabled' : ''}>
+      <span class="mes-n">${nombreDe(k, { month: 'short' }).replace('.', '')}</span>
+      ${hay ? `<span class="red">−${corto(tk.gas)}</span><span class="xs ${tk.bal >= 0 ? 'green' : 'muted'}">${tk.bal >= 0 ? 'quedó ' : 'faltó '}${corto(Math.abs(tk.bal))}</span>` : '<span class="muted">—</span>'}
+    </button>`;
+  }).join('');
+}
+
 function barrasHTML(obj, total) {
   const filas = Object.entries(obj).sort((a, b) => b[1] - a[1]);
-  if (!filas.length) return `<div class="empty">Sin gastos ${TXT[st.periodo].en}.</div>`;
+  if (!filas.length) return `<div class="empty">Sin gastos ${st.periodo === 'mes' ? 'en ' + mesLargo(mesVisto()).toLowerCase() : TXT[st.periodo].en}.</div>`;
   const max = filas[0][1];
   return filas.map(([k, v]) => `<div class="stat-row">
       <div class="stat-head"><span>${emojiDe(k, 'Gasto')} ${escapeHtml(k)}</span><span class="v">${money(v)} <span class="muted xs">${pct(v, total)}%</span></span></div>
@@ -572,7 +711,7 @@ function barrasHTML(obj, total) {
 }
 
 function renderStats() {
-  const t = totales(movsDe(st.periodo));
+  const t = totales(movsResumen());
   $('#stats-cat').innerHTML = barrasHTML(t.porCat, t.gas);
   $('#stats-medio').innerHTML = barrasHTML(t.porMedio, t.gas).replace(/🏷️ /g, '');
 }
@@ -595,7 +734,9 @@ function renderMetas() {
 }
 
 function renderPres() {
-  const tm = totales(movsDe('mes', 0, 'Todo'));
+  const ym = st.periodo === 'mes' ? mesVisto() : mesActual();
+  $('#pres-titulo').textContent = `Presupuesto de ${nombreDe(ym, { month: 'long' }).toLowerCase()}`;
+  const tm = totales(movsMes(ym, 'Todo'));
   $('#pres-list').innerHTML = st.pres.length
     ? st.pres.map((b) => {
         const usado = tm.porCat[b.categoria] || 0;
@@ -658,6 +799,7 @@ function renderTodo() {
   renderCuentas();
   renderThor();
   renderInicio();
+  renderResumen();
   renderStats();
   renderMetas();
   renderPres();
@@ -667,7 +809,7 @@ function renderTodo() {
 //  NAVEGACIÓN
 // ============================================================
 
-const TITULOS = { inicio: 'Pesito', stats: 'Gastos y límites', cuentas: 'Mis cuentas', metas: 'Metas de ahorro', presupuesto: 'Gastos y límites' };
+const TITULOS = { inicio: 'Pesito', stats: 'Resumen', cuentas: 'Mis cuentas', metas: 'Metas de ahorro', presupuesto: 'Gastos y límites' };
 
 function irA(tab) {
   st.tab = tab;
@@ -1009,7 +1151,7 @@ function confirmarDosToques(btn, textoConfirmar) {
 
 function initAcciones() {
   // Movimientos: tocar para editar, ✕ para borrar
-  $('#mov-list').addEventListener('click', (e) => {
+  ['#mov-list', '#dia-list'].forEach((sel) => $(sel).addEventListener('click', (e) => {
     const btn = e.target.closest('[data-del]');
     if (btn) {
       if (!confirmarDosToques(btn, '¿Borrar?')) return;
@@ -1019,6 +1161,24 @@ function initAcciones() {
     }
     const fila = e.target.closest('[data-edit]');
     if (fila) abrirEdicion(fila.dataset.edit);
+  }));
+
+  // Resumen: cambiar de mes y tocar un día
+  $('#mes-ant').addEventListener('click', () => irAMes(mesMas(mesVisto(), -1)));
+  $('#mes-sig').addEventListener('click', () => irAMes(mesMas(mesVisto(), 1)));
+  $('#anio').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-mes]');
+    if (!b) return;
+    irAMes(b.dataset.mes);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+  $('#cal').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-dia]');
+    if (!b) return;
+    st.mesSel = mesVisto();
+    st.diaSel = st.diaSel === b.dataset.dia ? '' : b.dataset.dia;
+    renderResumen();
+    if (st.diaSel) $('#dia-detalle').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   });
 
   // Metas: abonar y eliminar
@@ -1133,7 +1293,7 @@ function startApp() {
 }
 
 // ---------- Actualización automática ----------
-const APP_VERSION = '10';
+const APP_VERSION = '11';
 
 /** Si GitHub tiene una versión más nueva, recarga la app saltándose lo guardado */
 async function revisarVersion() {

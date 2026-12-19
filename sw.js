@@ -1,6 +1,6 @@
 // Copia sin conexión de Pesito. Solo toca sus propios archivos (las otras apps comparten dominio).
 const PREFIJO = 'pesito-';
-const CACHE = PREFIJO + 'v10';
+const CACHE = PREFIJO + 'v11';
 const ARCHIVOS = ['./', './index.html', './manifest.json', './css/styles.css', './js/app.js', './js/api.js',
   './js/offline.js', './js/config.js', './icons/icon-180.png', './icons/icon-192.png'];
 
